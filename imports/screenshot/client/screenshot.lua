@@ -223,7 +223,181 @@ Lib47.RemoveBackground = function(dataUrl, options)
 end
 
 -- Register Exports
+local MUGSHOT_STUDIO_COORDS = vector3(-272.78, 177.11, -50.02)
+local MUGSHOT_INTERIOR_COORDS = vector3(-275.5, 159.23, -50.02)
+local MUGSHOT_POSE_DICT = 'mp_sleep'
+local MUGSHOT_POSE_CLIP = 'bind_pose_180'
+
+local mugshotActive = false
+local mugshotCam = nil
+local mugshotPed = nil
+local mugshotOrigCoords = nil
+local mugshotHadRadar = false
+
+local function CleanupMugshot(skipFade)
+    RenderScriptCams(false, false, 0, true, true)
+    if mugshotCam and DoesCamExist(mugshotCam) then
+        SetCamActive(mugshotCam, false)
+        DestroyCam(mugshotCam, false)
+    end
+    mugshotCam = nil
+
+    if mugshotPed and DoesEntityExist(mugshotPed) then
+        DeleteEntity(mugshotPed)
+    end
+    mugshotPed = nil
+
+    ClearFocus()
+
+    local playerPed = PlayerPedId()
+    if mugshotOrigCoords and DoesEntityExist(playerPed) then
+        SetEntityCoords(playerPed, mugshotOrigCoords.x, mugshotOrigCoords.y, mugshotOrigCoords.z, false, false, false, true)
+    end
+    mugshotOrigCoords = nil
+
+    if DoesEntityExist(playerPed) then
+        SetEntityVisible(playerPed, true, false)
+        SetEntityCollision(playerPed, true, true)
+        FreezeEntityPosition(playerPed, false)
+    end
+    EnableAllControlActions(0)
+
+    if mugshotHadRadar then
+        DisplayRadar(true)
+        mugshotHadRadar = false
+    end
+
+    mugshotActive = false
+    if not skipFade then
+        DoScreenFadeIn(150)
+    end
+end
+
+--- Captures a green-screen studio mugshot of a ped (defaults to PlayerPedId) and returns a transparent PNG base64 blob
+--- @param targetPed number|nil Ped handle to clone (defaults to PlayerPedId)
+--- @param options table|nil Optional: aspect, outputWidth, outputHeight, fov, heading, removeBg, hideRadar
+--- @return string|nil blob Base64 image data URL
+--- @return string|nil error
+Lib47.TakeMugshot = function(targetPed, options)
+    if mugshotActive then
+        return nil, 'Mugshot capture already in progress'
+    end
+    options = options or {}
+
+    local sourcePed = (targetPed and targetPed ~= 0 and DoesEntityExist(targetPed)) and targetPed or PlayerPedId()
+    if not sourcePed or not DoesEntityExist(sourcePed) then
+        return nil, 'Target ped not found'
+    end
+
+    mugshotActive = true
+    local playerPed = PlayerPedId()
+    mugshotOrigCoords = GetEntityCoords(playerPed)
+    mugshotHadRadar = IsMinimapRendering()
+    if mugshotHadRadar then
+        DisplayRadar(false)
+    end
+
+    SetEntityVisible(playerPed, false, false)
+    FreezeEntityPosition(playerPed, true)
+    SetEntityCollision(playerPed, false, false)
+
+    DoScreenFadeOut(150)
+    Wait(180)
+
+    SetEntityCoords(playerPed, MUGSHOT_INTERIOR_COORDS.x, MUGSHOT_INTERIOR_COORDS.y, MUGSHOT_INTERIOR_COORDS.z - 5.0, false, false, false, true)
+    local interior = GetInteriorAtCoords(MUGSHOT_INTERIOR_COORDS.x, MUGSHOT_INTERIOR_COORDS.y, MUGSHOT_INTERIOR_COORDS.z)
+    if interior and interior ~= 0 then
+        PinInteriorInMemory(interior)
+    end
+
+    RequestCollisionAtCoord(MUGSHOT_STUDIO_COORDS.x, MUGSHOT_STUDIO_COORDS.y, MUGSHOT_STUDIO_COORDS.z)
+    SetFocusArea(MUGSHOT_STUDIO_COORDS.x, MUGSHOT_STUDIO_COORDS.y, MUGSHOT_STUDIO_COORDS.z, 0.0, 0.0, 0.0)
+    NewLoadSceneStartSphere(MUGSHOT_STUDIO_COORDS.x, MUGSHOT_STUDIO_COORDS.y, MUGSHOT_STUDIO_COORDS.z, 50.0, 2)
+    local sceneTimeout = GetGameTimer() + 3000
+    while not IsNewLoadSceneLoaded() and GetGameTimer() < sceneTimeout do
+        Wait(10)
+    end
+    NewLoadSceneStop()
+
+    mugshotPed = ClonePed(sourcePed, false, false, true)
+    if not mugshotPed or not DoesEntityExist(mugshotPed) then
+        CleanupMugshot(false)
+        return nil, 'Failed to clone ped for mugshot'
+    end
+
+    SetEntityCoords(mugshotPed, MUGSHOT_STUDIO_COORDS.x, MUGSHOT_STUDIO_COORDS.y, MUGSHOT_STUDIO_COORDS.z, false, false, false, true)
+    SetEntityHeading(mugshotPed, tonumber(options.heading) or 180.0)
+    FreezeEntityPosition(mugshotPed, true)
+    SetEntityCollision(mugshotPed, false, false)
+    SetBlockingOfNonTemporaryEvents(mugshotPed, true)
+    SetPedCanHeadIk(mugshotPed, false)
+    SetFacialIdleAnimOverride(mugshotPed, 'pose_normal_1', 0)
+
+    -- Strip mask, hat, and glasses on the studio clone only (real ped remains untouched)
+    SetPedComponentVariation(mugshotPed, 1, -1, -1, 0)
+    ClearPedProp(mugshotPed, 0)
+    ClearPedProp(mugshotPed, 1)
+
+    if Lib47.RequestAnimDict then
+        Lib47.RequestAnimDict(MUGSHOT_POSE_DICT)
+    else
+        RequestAnimDict(MUGSHOT_POSE_DICT)
+        while not HasAnimDictLoaded(MUGSHOT_POSE_DICT) do Wait(10) end
+    end
+    TaskPlayAnim(mugshotPed, MUGSHOT_POSE_DICT, MUGSHOT_POSE_CLIP, -8.0, -8.0, -1, 2, 100, false, false, false)
+
+    Wait(100)
+    local headCoords = GetPedBoneCoords(mugshotPed, 31086, 0.0, 0.0, 0.0)
+    mugshotCam = CreateCam('DEFAULT_SCRIPTED_CAMERA', true)
+    SetCamFov(mugshotCam, tonumber(options.fov) or 15.0)
+    SetCamCoord(mugshotCam, MUGSHOT_STUDIO_COORDS.x, MUGSHOT_STUDIO_COORDS.y - 1.6, headCoords.z + 0.02)
+    PointCamAtCoord(mugshotCam, headCoords.x, headCoords.y, headCoords.z + 0.02)
+    SetCamActive(mugshotCam, true)
+    RenderScriptCams(true, false, 0, true, true)
+
+    local lightingActive = true
+    CreateThread(function()
+        while lightingActive and mugshotPed and DoesEntityExist(mugshotPed) do
+            Wait(0)
+            DisableAllControlActions(0)
+            local offset1 = GetOffsetFromEntityInWorldCoords(mugshotPed, 0.0, -1.8, 0.4)
+            local offset2 = GetOffsetFromEntityInWorldCoords(mugshotPed, 0.0, 1.8, 0.4)
+            DrawLightWithRange(offset1.x, offset1.y, offset1.z, 255, 255, 255, 30.0, 1.2)
+            DrawLightWithRange(offset2.x, offset2.y, offset2.z, 255, 255, 255, 30.0, 1.2)
+        end
+    end)
+
+    DoScreenFadeIn(150)
+    local fadeTimeout = GetGameTimer() + 1000
+    while not IsScreenFadedIn() and GetGameTimer() < fadeTimeout do
+        Wait(10)
+    end
+    Wait(250)
+
+    local blob, err = Lib47.TakeScreenshot({
+        hideRadar = options.hideRadar ~= false,
+        aspect = options.aspect or 1.0,
+        outputWidth = options.outputWidth or 512,
+        outputHeight = options.outputHeight or 512,
+        removeBg = options.removeBg ~= false,
+    })
+
+    lightingActive = false
+    DoScreenFadeOut(150)
+    Wait(180)
+    CleanupMugshot(false)
+
+    return blob, err
+end
+
+AddEventHandler('onResourceStop', function(resourceName)
+    if resourceName == GetCurrentResourceName() and mugshotActive then
+        CleanupMugshot(true)
+    end
+end)
+
 exports('TakeScreenshot', Lib47.TakeScreenshot)
+exports('TakeMugshot', Lib47.TakeMugshot)
 exports('UploadToFiveManage', Lib47.UploadToFiveManage)
 exports('UploadMultipleToFiveManage', Lib47.UploadMultipleToFiveManage)
 exports('TakeScreenshotAndUpload', Lib47.TakeScreenshotAndUpload)
