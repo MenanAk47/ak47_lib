@@ -51,6 +51,20 @@ local function LoadDict(resource, lang)
     return dict
 end
 
+local function ClearResourceDicts(resource)
+    if type(resource) ~= 'string' or resource == '' then return end
+    local prefix = resource .. ':'
+    local prefixLen = #prefix
+    for cacheKey in pairs(dicts) do
+        if string.sub(cacheKey, 1, prefixLen) == prefix then
+            dicts[cacheKey] = nil
+        end
+    end
+end
+
+AddEventHandler('onResourceStart', ClearResourceDicts)
+AddEventHandler('onResourceStop', ClearResourceDicts)
+
 Lib47.GetLocale = function(resource)
     if type(resource) ~= 'string' then resource = GetCaller() end
     if langs[resource] then return langs[resource] end
