@@ -41,8 +41,10 @@ Lib47.GetVehicleLabelFromModel = function(model)
     return localizedName
 end
 
+Lib47.GetVehicleLabelByModel = Lib47.GetVehicleLabelFromModel
+
 Lib47.GetVehicleLabel = function(vehicle)
-    if vehicle == nil or vehicle == 0 then return end
+    if vehicle == nil or vehicle == 0 or not DoesEntityExist(vehicle) then return end
     return Lib47.GetVehicleLabelByModel(GetEntityModel(vehicle))
 end
 
