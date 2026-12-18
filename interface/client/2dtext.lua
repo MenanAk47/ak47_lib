@@ -1,6 +1,17 @@
 local ActiveTextUI = nil
 local NUI_ID = "2d_text_ui"
 
+local validPositions = {
+    ['top-left'] = true,
+    ['top-right'] = true,
+    ['top-center'] = true,
+    ['bottom-left'] = true,
+    ['bottom-right'] = true,
+    ['bottom-center'] = true,
+    ['center-left'] = true,
+    ['center-right'] = true,
+}
+
 Interface.ShowTextUi = function(data)
     if type(data) == 'string' then
         data = { options = { { label = data } } }
@@ -31,7 +42,7 @@ Interface.ShowTextUi = function(data)
         })
     end
 
-    local pos = data.position or (Config.Defaults.TextUI and Config.Defaults.TextUI.position) or 'center-left'
+    local pos = data.position and validPositions[data.position] and data.position or (Config.Defaults.TextUI and Config.Defaults.TextUI.position) or 'center-left'
 
     SendNUIMessage({
         action = "display",
